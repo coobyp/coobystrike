@@ -1,0 +1,24 @@
+# Joins war.coobyp.com from outside the house (a GitHub runner), like a friend would.
+# Goes in the coobyp/coobystrike repo as .github/workflows/war-check.yml. Run it from the Actions tab
+# (or: gh workflow run war-check.yml -R coobyp/coobystrike). Passes if the runner gets the map.
+name: War server check
+on: workflow_dispatch
+jobs:
+  join:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the published game
+        shell: pwsh
+        run: |
+          $m = Invoke-RestMethod "https://github.com/coobyp/coobystrike/releases/latest/download/manifest.json"
+          "game $($m.version), engine $($m.engine)"
+          Invoke-WebRequest $m.runtime.url -OutFile CoobyStrike.exe
+          Invoke-WebRequest $m.pack -OutFile CoobyStrike.pck
+      - name: Join war.coobyp.com
+        shell: pwsh
+        run: |
+          $p = Start-Process .\CoobyStrike.exe -ArgumentList '--headless','--','--connect=war.coobyp.com','--name=OutsideCheck','--bot-idle','--quit-after=30' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $p.WaitForExit(60000) | Out-Null
+          Get-Content out.txt | Select-String '^\['
+          if (Select-String -Path out.txt -Pattern '^\[world\] map ' -Quiet) { 'PASS: joined and got the map' } else { 'FAIL: no map from the server'; exit 1 }
