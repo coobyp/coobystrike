@@ -36,10 +36,16 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
           if ! curl -fsS --retry 3 "$SRC/manifest.json" -o new.json; then echo "::warning::war.coobyp.com has no launcher manifest"; exit 0; fi
           ver=$(jq -r .version new.json | tr -d '\r'); live=$(jq -r .version live.json | tr -d '\r')
-          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(P[0-9]*)?(S[0-9]*)?$ ]] || { echo "::error::bad version"; exit 1; }
+          if [[ "$ver" =~ S[a-z] ]]; then echo "::error::$ver is a build of the stripped branch, those are never released"; exit 1; fi
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(P[0-9]*)?S?$ ]] || { echo "::error::bad version"; exit 1; }
           echo "live $live, newest $ver"
-          # 0.2.11PS is newer than 0.2.11S: the letters count updates since that number, so 0.2.11PS sorts as 0.2.11.2
-          key() { local n=0 x; for x in $(grep -oE '[PS][0-9]*' <<<"$1" || true); do x=${x:1}; n=$((n + ${x:-0} + 1)); done; echo "${1%%[PS]*}.$n"; }
+          # The letters count updates since that number: 0.2.11P1 sorts as 0.2.11.2, and 0.2.11S, Sa ... Sz, Sza as .1, .2 ... .27, .28
+          key() {
+            local n=0 s i
+            if [[ "$1" =~ P([0-9]*) ]]; then n=$((n + ${BASH_REMATCH[1]:-0} + 1)); fi
+            if [[ "$1" =~ S([a-z]*) ]]; then s=${BASH_REMATCH[1]}; n=$((n + 1)); for ((i = 0; i < ${#s}; i++)); do n=$((n + $(printf '%d' "'${s:i:1}") - 96)); done; fi
+            echo "${1%%[PS]*}.$n"
+          }
           new=$(key "$ver"); old=$(key "$live")
           if [ "$new" = "$old" ] || [ "$(printf '%s\n%s\n' "$new" "$old" | sort -V | tail -1)" != "$new" ]; then echo "nothing new"; exit 0; fi
           if [ "$(jq -r .engine new.json)" != "$(jq -r .runtime.engine live.json)" ]; then
