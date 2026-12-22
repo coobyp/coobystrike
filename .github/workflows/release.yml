@@ -1,7 +1,7 @@
 # Turns every version that goes live on war.coobyp.com into a release here, so friends' CoobyStrike.exe
 # (the launcher) downloads it the next time they open it. No tokens or secrets needed.
 # Goes in the coobyp/coobystrike repo as .github/workflows/release.yml (source: coobystrike-src tools/ci/).
-#   - every ~10 min reads https://war.coobyp.com/launcher/manifest.json (written by tools/web-deploy.sh after
+#   - every ~15 min reads https://war.coobyp.com/launcher/manifest.json (written by tools/web-deploy.sh after
 #     the live server came up on that version) and stops if the newest release already has it
 #   - downloads only the game pack, checks its sha256, and starts it with the released Windows runtime
 #   - makes release v<version>: pack, manifest.json and the same launcher exe. The runtime and launcher
@@ -11,7 +11,7 @@
 name: Release
 on:
   schedule:
-    - cron: '3-59/10 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
