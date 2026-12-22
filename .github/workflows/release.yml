@@ -1,0 +1,95 @@
+# Turns every version that goes live on war.coobyp.com into a release here, so friends' CoobyStrike.exe
+# (the launcher) downloads it the next time they open it. No tokens or secrets needed.
+# Goes in the coobyp/coobystrike repo as .github/workflows/release.yml (source: coobystrike-src tools/ci/).
+#   - every ~10 min reads https://war.coobyp.com/launcher/manifest.json (written by tools/web-deploy.sh after
+#     the live server came up on that version) and stops if the newest release already has it
+#   - downloads only the game pack, checks its sha256, and starts it with the released Windows runtime
+#   - makes release v<version>: pack, manifest.json and the same launcher exe. The runtime and launcher
+#     entries are copied from the live manifest, so an exe never comes from the web server.
+# A new Godot version or a new launcher needs tools/publish.ps1 on 9100: this job fails and says so.
+# GitHub pauses scheduled jobs after 60 days without a commit, so each release commits VERSION.
+name: Release
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SRC: https://war.coobyp.com/launcher
+    steps:
+      - name: Is there a newer version?
+        id: check
+        run: |
+          curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
+          if ! curl -fsS --retry 3 "$SRC/manifest.json" -o new.json; then echo "::warning::war.coobyp.com has no launcher manifest"; exit 0; fi
+          ver=$(jq -r .version new.json | tr -d '\r'); live=$(jq -r .version live.json | tr -d '\r')
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version"; exit 1; }
+          echo "live $live, newest $ver"
+          if [ "$ver" = "$live" ] || [ "$(printf '%s\n%s\n' "$ver" "$live" | sort -V | tail -1)" != "$ver" ]; then echo "nothing new"; exit 0; fi
+          if [ "$(jq -r .engine new.json)" != "$(jq -r .runtime.engine live.json)" ]; then
+            echo "::error::Godot changed: publish once with tools/publish.ps1 so friends get the new runtime"; exit 1
+          fi
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+      - name: Download and check the files
+        if: steps.check.outputs.ver
+        env:
+          VER: ${{ steps.check.outputs.ver }}
+        run: |
+          get() { curl -fsSL --retry 3 "$1" -o "$2"; echo "$(tr -d '\r' <<<"$3") *$2" | sha256sum -c -; }
+          mkdir run out
+          get "$SRC/game-$VER.pck" "out/game-$VER.pck" "$(jq -r .sha256 new.json)"
+          get "$(jq -r .launcher.url live.json | tr -d '\r')" out/CoobyStrike.exe "$(jq -r .launcher.sha256 live.json)"
+          get "$(jq -r .runtime.url live.json | tr -d '\r')" run/CoobyStrike.exe "$(jq -r .runtime.sha256 live.json)"
+          cp "out/game-$VER.pck" run/CoobyStrike.pck
+      - name: Start it on Windows
+        if: steps.check.outputs.ver
+        env:
+          VER: ${{ steps.check.outputs.ver }}
+        run: |
+          timeout 120 run/CoobyStrike.exe --headless -- --server --mode=war --bots-always --quit-after=20 --port=27063 --bind=127.0.0.1 > game.log 2>&1 || true
+          grep '^\[' game.log | head -20 || true
+          grep -qF "CoobyStrike $VER " game.log || { echo "::error::$VER didn't start"; tail -40 game.log; exit 1; }
+          grep -q '^\[world\] map ' game.log || { echo "::error::$VER never loaded a map"; tail -40 game.log; exit 1; }
+          if grep -q 'SCRIPT ERROR' game.log; then echo "::error::script error in $VER"; grep -A3 'SCRIPT ERROR' game.log; exit 1; fi
+      - name: Release it
+        if: steps.check.outputs.ver
+        env:
+          VER: ${{ steps.check.outputs.ver }}
+        run: |
+          # The launcher url moves to this release too, so every release stands on its own except the runtime.
+          jq -n --slurpfile n new.json --slurpfile l live.json --arg base "https://github.com/$REPO/releases/download/v$VER/" '
+            {version: $n[0].version, engine: $n[0].engine, pack: ($base + "game-" + $n[0].version + ".pck"),
+             sha256: $n[0].sha256, size: $n[0].size, published: $n[0].published, runtime: $l[0].runtime,
+             launcher: ($l[0].launcher + {url: ($base + "CoobyStrike.exe")})}' > out/manifest.json
+          { printf 'Download **CoobyStrike.exe** and open it. It keeps itself up to date.\n\n'
+            jq -r 'if .notes != "" then "## What'"'"'s new in \(.version)\n\(.notes)" else empty end' new.json; } > notes.md
+          # gh uploads everything to a draft and publishes last, so launchers never see half a release
+          gh release create "v$VER" "out/game-$VER.pck" out/CoobyStrike.exe out/manifest.json \
+            --repo "$REPO" --title "CoobyStrike $VER" --notes-file notes.md --latest
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ver
+        with:
+          path: repo
+      - name: Note the version
+        if: steps.check.outputs.ver
+        env:
+          VER: ${{ steps.check.outputs.ver }}
+        run: |
+          cd repo
+          echo "$VER" > VERSION
+          git add VERSION
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Released $VER"
+          git push -q
