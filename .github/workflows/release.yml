@@ -36,9 +36,12 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
           if ! curl -fsS --retry 3 "$SRC/manifest.json" -o new.json; then echo "::warning::war.coobyp.com has no launcher manifest"; exit 0; fi
           ver=$(jq -r .version new.json | tr -d '\r'); live=$(jq -r .version live.json | tr -d '\r')
-          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(P[0-9]*)?$ ]] || { echo "::error::bad version"; exit 1; }
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(P[0-9]*)?(S[0-9]*)?$ ]] || { echo "::error::bad version"; exit 1; }
           echo "live $live, newest $ver"
-          if [ "$ver" = "$live" ] || [ "$(printf '%s\n%s\n' "$ver" "$live" | sort -V | tail -1)" != "$ver" ]; then echo "nothing new"; exit 0; fi
+          # 0.2.11PS is newer than 0.2.11S: the letters count updates since that number, so 0.2.11PS sorts as 0.2.11.2
+          key() { local n=0 x; for x in $(grep -oE '[PS][0-9]*' <<<"$1" || true); do x=${x:1}; n=$((n + ${x:-0} + 1)); done; echo "${1%%[PS]*}.$n"; }
+          new=$(key "$ver"); old=$(key "$live")
+          if [ "$new" = "$old" ] || [ "$(printf '%s\n%s\n' "$new" "$old" | sort -V | tail -1)" != "$new" ]; then echo "nothing new"; exit 0; fi
           if [ "$(jq -r .engine new.json)" != "$(jq -r .runtime.engine live.json)" ]; then
             echo "::error::Godot changed: publish once with tools/publish.ps1 so friends get the new runtime"; exit 1
           fi
