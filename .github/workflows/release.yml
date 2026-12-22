@@ -36,7 +36,7 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
           if ! curl -fsS --retry 3 "$SRC/manifest.json" -o new.json; then echo "::warning::war.coobyp.com has no launcher manifest"; exit 0; fi
           ver=$(jq -r .version new.json | tr -d '\r'); live=$(jq -r .version live.json | tr -d '\r')
-          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version"; exit 1; }
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(P[0-9]*)?$ ]] || { echo "::error::bad version"; exit 1; }
           echo "live $live, newest $ver"
           if [ "$ver" = "$live" ] || [ "$(printf '%s\n%s\n' "$ver" "$live" | sort -V | tail -1)" != "$ver" ]; then echo "nothing new"; exit 0; fi
           if [ "$(jq -r .engine new.json)" != "$(jq -r .runtime.engine live.json)" ]; then
