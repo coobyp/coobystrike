@@ -1,0 +1,61 @@
+extends Node
+## Put next to the game by the launcher (launcher.gd) and started inside it through override.cfg, so every version, old ones
+## too, goes back to the launcher when a match is over instead of showing its own main menu. The game itself isn't changed.
+## What the game's menu wanted to say (kicked, server gone, ...) goes in RETURN for the launcher to show.
+
+const RETURN := "user://launcher_return.cfg"
+
+var _cover: CanvasLayer
+var _text: Label
+var _left := false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+
+func _process(_dt: float) -> void:
+	if _left:
+		return
+	var main := get_node_or_null("/root/Main")
+	if main == null:
+		return
+	var menu: Variant = main.get("menu")
+	if not is_instance_valid(menu) or is_instance_valid(main.get("world")):
+		if _cover:
+			_cover.hide()
+		return
+	var label: Variant = menu.get("status")
+	var said: String = label.text if is_instance_valid(label) and label is Label else ""
+	if "Rejoining" in said:   # the server is restarting: the game tries again by itself for a minute
+		_show(said)
+		return
+	_left = true
+	_show("BACK TO THE LAUNCHER...")
+	var cfg := ConfigFile.new()
+	cfg.set_value("return", "said", said)
+	cfg.save(RETURN)
+	print("[launcher] back to the launcher: ", said)
+	get_tree().quit()
+
+
+func _show(line: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _cover == null:
+		_cover = CanvasLayer.new()
+		_cover.layer = 120
+		var bg := ColorRect.new()
+		bg.color = Color("0b0a12")
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_cover.add_child(bg)
+		_text = Label.new()
+		_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_text.add_theme_font_size_override("font_size", 24)
+		_text.add_theme_color_override("font_color", Color("e8e2d0"))
+		_cover.add_child(_text)
+		add_child(_cover)
+	_cover.show()
+	_text.text = line

@@ -1,0 +1,36 @@
+; CoobyStrike launcher: the small exe friends keep. It downloads any version of the game and starts it.
+; config/name must stay "CoobyStrike" so user:// is the same folder as the game's (settings, Discord sign-in).
+
+config_version=5
+
+[application]
+
+config/name="CoobyStrike"
+config/description="CoobyStrike launcher: keeps the game up to date."
+config/version="2"
+run/main_scene="res://boot/boot.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://icon.png"
+boot_splash/bg_color=Color(0.043, 0.039, 0.071, 1)
+boot_splash/show_image=false
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/window_width_override=1120
+window/size/window_height_override=630
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=false
+environment/defaults/default_clear_color=Color(0.043, 0.039, 0.071, 1)
+
+[debug]
+
+file_logging/enable_file_logging=false
+file_logging/enable_file_logging.pc=false

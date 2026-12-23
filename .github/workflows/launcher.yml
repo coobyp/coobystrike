@@ -1,0 +1,118 @@
+# Builds the launcher friends download, from launcher/ in this repo, and puts it in the release "launcher".
+# Goes in the coobyp/coobystrike repo as .github/workflows/launcher.yml (source: coobystrike-src tools/ci/, launcher/ is a copy
+# of coobystrike-src launcher/, both put here by tools/launcher/to-public.sh). No secrets needed.
+#   launcher.json          what every launcher reads when it opens (launcher/boot/boot.gd)
+#   launcher-<N>.pck       everything but boot/, about 2 MB: how nearly every change reaches people
+#   CoobyStrike.exe        the download itself, 100 MB. Made again only when boot/, project.godot, the icon, the export settings
+#                          or Godot changed: then every launcher swaps its exe, else they only take the new .pck
+# The numbers count up by themselves. Before anything is published it opens on Windows and really plays: War (Stripped), the
+# oldest version, and coming back from a match that couldn't be joined.
+name: Launcher
+on:
+  push:
+    branches: [main]
+    paths: ['launcher/**', '.github/workflows/launcher.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release   # it also changes the newest release's manifest.json, so not at the same time as release.yml
+  cancel-in-progress: false
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      GODOT: 4.7.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Numbers
+        id: n
+        run: |
+          mkdir -p out run
+          if ! curl -fsSL --retry 3 "https://github.com/$REPO/releases/download/launcher/launcher.json" -o old.json; then
+            [ "$(curl -sL -o /dev/null -w '%{http_code}' "https://github.com/$REPO/releases/download/launcher/launcher.json")" = 404 ] || exit 1
+            echo '{"version": 1, "exe": {"version": 1}}' > old.json   # 1 was the first launcher
+          fi
+          boot=$( (git ls-tree -r HEAD launcher/boot launcher/project.godot launcher/export_presets.cfg launcher/icon.png; echo "$GODOT") | sha256sum | cut -c1-16)
+          v=$(( $(jq -r .version old.json | tr -d '\r') + 1 )); e=$(jq -r .exe.version old.json | tr -d '\r'); new=
+          if [ "$boot" != "$(jq -r '.boot // ""' old.json | tr -d '\r')" ]; then e=$((e + 1)); new=1; fi
+          printf '{"version": %d, "exe": %d}\n' "$v" "$e" > launcher/version.json
+          cat launcher/version.json
+          { echo "v=$v"; echo "e=$e"; echo "boot=$boot"; echo "new=$new"; } >> "$GITHUB_OUTPUT"
+      - name: Godot
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/$GODOT-stable"
+          for f in "Godot_v$GODOT-stable_win64.exe.zip" "Godot_v$GODOT-stable_export_templates.tpz" SHA512-SUMS.txt; do curl -fsSLO --retry 3 "$base/$f"; done
+          grep -F -e "  Godot_v$GODOT-stable_win64.exe.zip" -e "  Godot_v$GODOT-stable_export_templates.tpz" SHA512-SUMS.txt | sha512sum -c -
+          mkdir godot && unzip -q "Godot_v$GODOT-stable_win64.exe.zip" -d godot
+          t="$APPDATA/Godot/export_templates/$GODOT.stable"; mkdir -p "$t"
+          unzip -qj "Godot_v$GODOT-stable_export_templates.tpz" 'templates/windows_release_x86_64*' templates/version.txt -d "$t"
+      - name: Build
+        env:
+          V: ${{ steps.n.outputs.v }}
+        run: |
+          g="godot/Godot_v$GODOT-stable_win64_console.exe"
+          "$g" --headless --path launcher --import > build.log 2>&1 || true
+          "$g" --headless --path launcher --export-release "Windows Desktop" "$PWD/run/CoobyStrike.exe" >> build.log 2>&1 || true
+          "$g" --headless --path launcher --export-pack "Windows Desktop" "$PWD/out/launcher-$V.pck" >> build.log 2>&1 || true
+          if grep -A3 'SCRIPT ERROR\|SHADER ERROR\|Parse Error' build.log; then exit 1; fi
+          ls -l run out
+          [ "$(stat -c %s run/CoobyStrike.exe)" -gt 50000000 ] && [ "$(stat -c %s "out/launcher-$V.pck")" -gt 500000 ] || { tail -40 build.log; exit 1; }
+      - name: Play with it
+        run: |
+          curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
+          # nobody answers at this address: the game has to come back here and say so
+          jq '.join = "127.0.0.1:9"' live.json > nobody.json
+          python -m http.server 8099 --bind 127.0.0.1 > web.log 2>&1 &
+          try() { timeout 400 run/CoobyStrike.exe --headless -- --no-self-update "--data=$(cygpath -m "$PWD/data")" "$@" > play.log 2>&1; code=$?; grep '^\[\(launcher\|store\)\]' play.log; if grep -A3 'SCRIPT ERROR' play.log; then return 1; fi; return $code; }
+          echo '--- the newest version, bots only'; try --auto=war --live=http://127.0.0.1:8099/none.json --game-args=--quit-after=12 || exit 1
+          grep -q '^\[launcher\] playing war' play.log || exit 1
+          echo '--- a server that is not there'; try --auto=war --live=http://127.0.0.1:8099/nobody.json || exit 1
+          grep -q '^\[launcher\] back after .* said: ..*' play.log && ! grep -q 'said: <null>' play.log || { echo '::error::it did not come back from the game'; exit 1; }
+          echo '--- War (Stripped)'; try --auto=stripped --game-args=--quit-after=12 || exit 1
+          echo '--- what the War server on 9100 runs'
+          timeout 400 run/CoobyStrike.exe --headless -- --update-only "--data=$(cygpath -m "$PWD/data2")" | tee server.log
+          grep -q '^\[launcher\] PACK .* [0-9.PSa-z]*' server.log && grep -q '^\[launcher\] RUNTIME ' server.log
+      - name: Publish
+        env:
+          V: ${{ steps.n.outputs.v }}
+          E: ${{ steps.n.outputs.e }}
+          BOOT: ${{ steps.n.outputs.boot }}
+          NEW: ${{ steps.n.outputs.new }}
+        run: |
+          base="https://github.com/$REPO/releases/download/launcher"
+          gh release view launcher --repo "$REPO" > /dev/null 2>&1 || gh release create launcher --repo "$REPO" --latest=false \
+            --title "The launcher" --notes "Download **CoobyStrike.exe** and open it. It keeps itself and the game up to date. The other files here are its updates."
+          entry() { jq -n --arg u "$1" --arg s "$(sha256sum "$2" | cut -d' ' -f1)" --argjson z "$(stat -c %s "$2")" '{url: $u, sha256: $s, size: $z}'; }
+          pck=$(entry "$base/launcher-$V.pck" "out/launcher-$V.pck")
+          if [ -n "$NEW" ]; then
+            cp run/CoobyStrike.exe "out/CoobyStrike-$E.exe"
+            exe=$(entry "$base/CoobyStrike-$E.exe" "out/CoobyStrike-$E.exe" | jq --argjson e "$E" '{version: $e} + .')
+            gh release upload launcher "out/CoobyStrike-$E.exe" --repo "$REPO" --clobber
+            cp run/CoobyStrike.exe CoobyStrike.exe
+            gh release upload launcher CoobyStrike.exe --repo "$REPO" --clobber
+          else
+            exe=$(jq .exe old.json)
+          fi
+          jq -n --argjson v "$V" --argjson p "$pck" --argjson e "$exe" --arg b "$BOOT" '{version: $v, pck: $p, exe: $e, boot: $b}' | tee launcher.json
+          gh release upload launcher "out/launcher-$V.pck" --repo "$REPO" --clobber
+          gh release upload launcher launcher.json --repo "$REPO" --clobber
+          # the first launcher only looks at the newest release's manifest.json: "launcher" above 1 there makes it swap itself for this one
+          tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName | tr -d '\r')
+          curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o m.json
+          jq --argjson e "$exe" '.launcher = $e' m.json > manifest.json
+          gh release upload "$tag" manifest.json --repo "$REPO" --clobber
+          if [ -n "$NEW" ]; then gh release upload "$tag" CoobyStrike.exe --repo "$REPO" --clobber; fi
+          # old updates nobody asks for anymore
+          for a in $(gh release view launcher --repo "$REPO" --json assets --jq '.assets[].name' | tr -d '\r'); do
+            case "$a" in
+              launcher-*.pck) n=${a#launcher-}; n=${n%.pck}; [ "$n" -ge $((V - 3)) ] || gh release delete-asset launcher "$a" --repo "$REPO" --yes ;;
+              CoobyStrike-*.exe) n=${a#CoobyStrike-}; n=${n%.exe}; [ "$n" -ge $((E - 1)) ] || gh release delete-asset launcher "$a" --repo "$REPO" --yes ;;
+            esac
+          done
