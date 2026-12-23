@@ -123,7 +123,8 @@ func _add_live() -> void:
 			return
 	_versions["war"].push_front({"v": v, "date": "", "size": _live.get("size", 0), "sha256": _live.get("sha256", ""),
 		"notes": Array(str(_live.get("notes", "")).split("\n", false)).map(func(l: String) -> String: return l.trim_prefix("- ")),
-		"urls": [str(_live["pack"]) if "://" in str(_live["pack"]) else Store.SITE + str(_live["pack"])]})
+		"urls": [str(_live["pack"]) if "://" in str(_live["pack"]) else Store.SITE + str(_live["pack"]),
+			"https://github.com/coobyp/coobystrike/releases/download/v%s/game-%s.pck" % [v, v]]})
 
 
 func _is_live(kind: String, e: Dictionary) -> bool:
@@ -154,6 +155,14 @@ func _play(kind: String) -> void:
 		if not store.has_pack(kind, e):
 			_say("downloading %s %s" % [_title_of(kind).to_lower(), e["v"]])
 		pck = await store.pack(e, kind, _opts.get("versions", Store.VERSIONS))
+		if pck == "" and online:   # a new version went up while we were at it: its files replace the old ones
+			_live = await store.get_json(_opts.get("live", Store.LIVE))
+			_add_live()
+			if _versions[kind][0]["v"] != e["v"]:
+				e = _versions[kind][0]
+				online = _is_live(kind, e)
+				_say("a newer one just came out. downloading %s" % e["v"])
+				pck = await store.pack(e, kind, _opts.get("versions", Store.VERSIONS))
 	_bar_text = ""
 	if pck == "":
 		_stop("couldn't get %s: %s" % [e["v"], store.error])
