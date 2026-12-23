@@ -1,6 +1,10 @@
-# coobystrike
-CoobyStrike downloads. Pick one:
+# CoobyStrike
 
-- **Easiest:** [Play-CoobyStrike.cmd](Play-CoobyStrike.cmd) (open it, then the download button). Double-click it, type your name, and you're in the War server. It always gets the newest version first.
-- **The app:** CoobyStrike.exe from the [latest release](https://github.com/coobyp/coobystrike/releases/latest). It keeps itself up to date.
-- **No download:** https://war.coobyp.com in your browser.
+**[Download CoobyStrike.exe](https://github.com/coobyp/coobystrike/releases/download/launcher/CoobyStrike.exe)** and open it. That's it. It updates itself and gets the game for you.
+
+Windows says "Windows protected your PC" the first time, because it doesn't know us: click **More info**, then **Run anyway**.
+
+- **WAR** drops you in the match everybody's in. **WAR (STRIPPED)** is the same game with the graphics ripped out, just you and the bots.
+- Under each one you can pick any version there ever was, back to the first. Old ones are you against bots.
+
+`launcher/` is the launcher's source. The rest of the game isn't here. Workflows in `.github/workflows` build the downloads.
