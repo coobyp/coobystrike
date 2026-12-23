@@ -4,9 +4,9 @@
 #   - every ~15 min reads https://war.coobyp.com/launcher/manifest.json (written by tools/web-deploy.sh after
 #     the live server came up on that version) and stops if the newest release already has it
 #   - downloads only the game pack, checks its sha256, and starts it with the released Windows runtime
-#   - makes release v<version>: pack, manifest.json and the same launcher exe. The runtime and launcher
-#     entries are copied from the live manifest, so an exe never comes from the web server.
-# A new Godot version or a new launcher needs tools/publish.ps1 on 9100: this job fails and says so.
+#   - makes release v<version>: pack, manifest.json and the newest launcher exe (from the release "launcher",
+#     launcher.yml). The runtime entry is copied from the live manifest, so an exe never comes from the web server.
+# A new Godot version needs tools/publish.ps1 on 9100: this job fails and says so.
 # GitHub pauses scheduled jobs after 60 days without a commit, so each release commits VERSION.
 name: Release
 on:
@@ -33,7 +33,9 @@ jobs:
       - name: Is there a newer version?
         id: check
         run: |
-          curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o live.json
+          curl -fsSL --retry 3 "https://github.com/$REPO/releases/latest/download/manifest.json" -o was.json
+          curl -fsSL --retry 3 "https://github.com/$REPO/releases/download/launcher/launcher.json" -o launcher.json
+          jq --slurpfile l launcher.json '.launcher = $l[0].exe' was.json > live.json
           if ! curl -fsS --retry 3 "$SRC/manifest.json" -o new.json; then echo "::warning::war.coobyp.com has no launcher manifest"; exit 0; fi
           ver=$(jq -r .version new.json | tr -d '\r'); live=$(jq -r .version live.json | tr -d '\r')
           if [[ "$ver" =~ S[a-z] ]]; then echo "::error::$ver is a build of the stripped branch, those are never released"; exit 1; fi

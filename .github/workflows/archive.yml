@@ -1,0 +1,51 @@
+# Keeps every CoobyStrike version for the launcher's version picker: copies the packs that war.coobyp.com has and this repo
+# doesn't to the release "versions", and writes versions.json there (the launcher's backup list when the site is down).
+# Goes in the coobyp/coobystrike repo as .github/workflows/archive.yml (source: coobystrike-src tools/ci/). No secrets needed.
+# tools/launcher/versions.py on 9101 makes the packs, and points its own list here once a copy checks out.
+name: Archive
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: archive
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SRC: https://war.coobyp.com/launcher
+    steps:
+      - name: Copy what's missing
+        run: |
+          curl -fsS --retry 3 "$SRC/versions.json" -o new.json || { echo "::warning::war.coobyp.com has no list of versions"; exit 0; }
+          gh release view versions --repo "$REPO" > /dev/null 2>&1 || gh release create versions --repo "$REPO" --latest=false \
+            --title "Every version" --notes "Every CoobyStrike version there ever was. The launcher downloads them when you pick one."
+          id=$(gh api "repos/$REPO/releases/tags/versions" --jq .id)
+          have() { gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | select(.state == "uploaded") | "\(.name) \(.digest // "")"' > have.txt; }
+          have
+          jq -r '. as $all | ("war", "stripped") | . as $k | $all[$k][] | .urls[] as $u | select($u | startswith("v/")) | "\($u[2:]) \(.sha256)"' new.json | sort -u > want.txt
+          failed=0
+          while read -r name sha; do
+            [[ "$name" =~ ^(war|stripped)-[0-9]+\.[0-9]+\.[0-9]+[PS0-9a-z]*\.pck$ && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::warning::odd entry $name"; continue; }
+            grep -qxF "$name sha256:$sha" have.txt && continue
+            if curl -fsS --retry 3 "$SRC/v/$name" -o "$name" && echo "$sha *$name" | sha256sum -c - && gh release upload versions "$name" --repo "$REPO" --clobber; then
+              echo "copied $name"
+            else
+              echo "::warning::$name didn't make it, next time"; failed=1
+            fi
+            rm -f "$name"
+          done < want.txt
+          have
+          # the same list, with only links to here
+          jq --rawfile have have.txt --arg base "https://github.com/$REPO/releases/download/versions/" '
+            ($have | split("\n") | map(select(. != "") | split(" ")) | map({key: .[1], value: .[0]}) | from_entries) as $by
+            | reduce ("war", "stripped") as $k (.; .[$k] |= map(select($by["sha256:" + .sha256]) | .urls = [$base + $by["sha256:" + .sha256]]))' new.json > versions.json
+          jq -r '"\(.war | length) war, \(.stripped | length) stripped"' versions.json
+          gh release upload versions versions.json --repo "$REPO" --clobber
+          exit $failed
