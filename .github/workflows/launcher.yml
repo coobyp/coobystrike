@@ -50,9 +50,10 @@ jobs:
           base="https://github.com/godotengine/godot/releases/download/$GODOT-stable"
           for f in "Godot_v$GODOT-stable_win64.exe.zip" "Godot_v$GODOT-stable_export_templates.tpz" SHA512-SUMS.txt; do curl -fsSLO --retry 3 "$base/$f"; done
           grep -F -e "  Godot_v$GODOT-stable_win64.exe.zip" -e "  Godot_v$GODOT-stable_export_templates.tpz" SHA512-SUMS.txt | sha512sum -c -
-          mkdir godot && unzip -q "Godot_v$GODOT-stable_win64.exe.zip" -d godot
+          7z x -y -bd -ogodot "Godot_v$GODOT-stable_win64.exe.zip" > /dev/null
           t="$APPDATA/Godot/export_templates/$GODOT.stable"; mkdir -p "$t"
-          unzip -qj "Godot_v$GODOT-stable_export_templates.tpz" 'templates/windows_release_x86_64*' templates/version.txt -d "$t"
+          7z e -y -bd -r "-o$(cygpath -m "$t")" "Godot_v$GODOT-stable_export_templates.tpz" 'windows_release_x86_64*' version.txt > /dev/null
+          ls godot "$t"
       - name: Build
         env:
           V: ${{ steps.n.outputs.v }}
