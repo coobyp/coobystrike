@@ -37,6 +37,7 @@ var small: Font = load("res://ShareTechMono-Regular.ttf")
 var store: Node
 var _opts := {}
 var _versions := {"war": [], "stripped": []}
+var _server_here := -1        # 1 = this is the PC the servers run on; -1 = not looked yet
 var _live := {}                # manifest.json: what the War server runs
 var _runtime := {}
 var _picked := {"war": 0, "stripped": 0}   # which entry of _versions each side plays, 0 = the newest
@@ -116,19 +117,38 @@ func _add_live() -> void:
 	var v := str(_live.get("version", ""))
 	if not Store.good_name(v):
 		return
-	for i in _versions["war"].size():
-		if _versions["war"][i]["v"] == v:
+	var kinds := ["war", "stripped"] if _live.has("join_stripped") else ["war"]
+	for kind: String in kinds:
+		_put_live(kind, v)
+
+
+func _put_live(kind: String, v: String) -> void:
+	for i in _versions[kind].size():
+		if _versions[kind][i]["v"] == v:
 			if i > 0:
-				_versions["war"].push_front(_versions["war"].pop_at(i))
+				_versions[kind].push_front(_versions[kind].pop_at(i))
 			return
-	_versions["war"].push_front({"v": v, "date": "", "size": _live.get("size", 0), "sha256": _live.get("sha256", ""),
+	_versions[kind].push_front({"v": v, "date": "", "size": _live.get("size", 0), "sha256": _live.get("sha256", ""),
 		"notes": Array(str(_live.get("notes", "")).split("\n", false)).map(func(l: String) -> String: return l.trim_prefix("- ")),
 		"urls": [str(_live["pack"]) if "://" in str(_live["pack"]) else Store.SITE + str(_live["pack"]),
 			"https://github.com/coobyp/coobystrike/releases/download/v%s/game-%s.pck" % [v, v]]})
 
 
 func _is_live(kind: String, e: Dictionary) -> bool:
-	return kind == "war" and e["v"] == str(_live.get("version", "")) and _live.has("join")
+	return e["v"] == str(_live.get("version", "")) and _join(kind) != ""
+
+
+## Where that match is, "" if there is none: WAR (STRIPPED) has a server of its own next to War's on 9100
+## (tools/war-host.sh writes both). 9100 itself can't get out and back in through the router, so there
+## war.coobyp.com is this PC (its hosts file) and the match is right here.
+func _join(kind: String) -> String:
+	if kind == "war":
+		return str(_live.get("join", ""))
+	if _server_here < 0:
+		_server_here = int(IP.resolve_hostname("war.coobyp.com", IP.TYPE_IPV4) == "127.0.0.1")
+	if _server_here == 1 and _live.has("join_stripped_here"):
+		return str(_live["join_stripped_here"])
+	return str(_live.get("join_stripped", ""))
 
 
 # ---------------------------------------------------------------- playing
@@ -141,7 +161,7 @@ func _play(kind: String) -> void:
 	_busy = true
 	_refresh_doors()
 	var again := false
-	if kind == "war" and _picked["war"] == 0:   # the server may have moved on since this window opened
+	if _picked[kind] == 0:   # the server may have moved on since this window opened
 		var now: Dictionary = await store.get_json(_opts.get("live", Store.LIVE), 5.0)
 		if not now.is_empty():
 			_live = now
@@ -175,11 +195,11 @@ func _play(kind: String) -> void:
 	var args := _engine_args()
 	args.append("--")
 	if online:
-		args.append("--connect=" + str(_live["join"]))
+		args.append("--connect=" + _join(kind))
 	else:
 		args.append_array(["--host", "--mode=war", "--bots-always", "--bind=127.0.0.1", "--port=%d" % _free_port()])
-		if kind == "stripped":
-			args.append("--stripped")
+	if kind == "stripped":
+		args.append("--stripped")
 	args.append("--name=" + (_name() if _name() != "" else "player"))
 	if _opts.has("game-args"):
 		args.append_array(str(_opts["game-args"]).split(" ", false))
@@ -212,7 +232,7 @@ func _play(kind: String) -> void:
 		again = str(_live.get("version", before)) != before
 	if again:
 		_busy = false
-		_play("war")
+		_play(kind)
 		return
 	_sleep(false)
 	if said == null and Time.get_ticks_msec() - began < 8000:
