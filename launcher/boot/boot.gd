@@ -123,7 +123,7 @@ func _fetch(what: Dictionary, to: String, label: String) -> bool:
 	var err := _http.request(str(what.get("url", "")))
 	var r: Array = [err, 0]
 	if err == OK:
-		r = await _http.request_completed
+		r = await _finished()
 	_http.download_file = ""
 	_total = 0
 	if r[0] != HTTPRequest.RESULT_SUCCESS or r[1] != 200 or FileAccess.get_sha256(to) != str(what.get("sha256", "")).to_lower():
@@ -133,6 +133,26 @@ func _fetch(what: Dictionary, to: String, label: String) -> bool:
 		return false
 	_end("100%")
 	return true
+
+
+## [result, HTTP status] once the download ends. One that gets nothing for 30 seconds has broken off: it used to sit
+## there for ever. (store.gd has the same: nothing in here may use a file outside boot/.)
+func _finished() -> Array:
+	var r := []
+	var done := func(result: int, status: int, _headers: PackedStringArray, _body: PackedByteArray) -> void: r.append_array([result, status])
+	_http.request_completed.connect(done, CONNECT_ONE_SHOT)
+	var got := -1
+	var since := Time.get_ticks_msec()
+	while r.is_empty():
+		await get_tree().process_frame
+		if _http.get_downloaded_bytes() != got:
+			got = _http.get_downloaded_bytes()
+			since = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - since > 30000 and r.is_empty():
+			_http.request_completed.disconnect(done)
+			_http.cancel_request()
+			return [HTTPRequest.RESULT_TIMEOUT, 0]
+	return r
 
 
 # ---------------------------------------------------------------- the screen
