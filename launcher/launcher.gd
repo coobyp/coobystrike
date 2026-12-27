@@ -8,9 +8,11 @@ extends Control
 ##
 ## Options (after "--"): --connect=ADDRESS or --play goes straight into War (the first launcher and old games use them),
 ## --shot=FILE saves a picture of --screen=menu|versions|settings|discord|name and quits, --versions=URL and --live=URL (tests),
-## --discord-url=URL, --press-connect, --data=DIR, --auto=war|stripped[:VERSION] plays that by itself (tests), --game-args=... goes to the game.
+## --discord-url=URL, --press-connect, --data=DIR, --auto=war|stripped[:VERSION] plays that by itself (tests), --game-args=... goes to the game,
+## --presence sets the Discord status without a window too (tests).
 
 const Store := preload("res://store.gd")
+const Presence := preload("res://presence.gd")
 const SETTINGS := "user://settings.cfg"
 const DISCORD_CFG := "user://discord.cfg"
 const DISCORD := "https://war.coobyp.com/discord"
@@ -35,6 +37,7 @@ const QUIPS := ["\"Step one, verify files.\"  - Jerry, tech support", "\"Ain't n
 var big: Font = load("res://VT323-Regular.ttf")
 var small: Font = load("res://ShareTechMono-Regular.ttf")
 var store: Node
+var presence: Node             # your Discord status
 var _opts := {}
 var _versions := {"war": [], "stripped": []}
 var _server_here := -1        # 1 = this is the PC the servers run on; -1 = not looked yet
@@ -72,6 +75,10 @@ func _ready() -> void:
 	store.progress.connect(func(got: int, total: int) -> void:
 		_bar_f = clampf(float(got) / total, 0.0, 1.0)
 		_bar_text = "%d%%   %d / %d MB" % [int(_bar_f * 100), got / 1048576, total / 1048576])
+	presence = Presence.new()
+	if not _opts.has("shot") and (DisplayServer.get_name() != "headless" or _opts.has("presence")):
+		add_child(presence)
+	presence.say("Picking a match")
 	theme = _theme()
 	_build()
 	_run.call_deferred()
@@ -208,12 +215,14 @@ func _play(kind: String) -> void:
 		_stop(store.error)
 		return
 	print("[launcher] playing ", kind, " ", e["v"], " online=", online, " pid ", pid)
+	presence.say("%s %s" % [_title_of(kind), e["v"]], "In the shared match" if online else "Against bots", Time.get_unix_time_from_system())
 	var began := Time.get_ticks_msec()
 	await get_tree().create_timer(1.5).timeout
 	_say("%s is running. i'll be here when you're done" % e["v"])
 	_sleep(true)
 	while OS.is_process_running(pid):
 		await get_tree().create_timer(0.5).timeout
+	presence.say("Picking a match")
 	var said: Variant = store.said()
 	print("[launcher] back after ", (Time.get_ticks_msec() - began) / 1000, " s, said: ", said)
 	if _opts.has("auto"):

@@ -121,7 +121,7 @@ func _fetch(url: String, what: Dictionary, to: String) -> bool:
 	_busy = int(what.get("size", 0))
 	var r: Array = [_http.request(url), 0]
 	if r[0] == OK:
-		r = await _http.request_completed
+		r = await finished(_http)
 	_http.download_file = ""
 	_busy = 0
 	if r[0] != HTTPRequest.RESULT_SUCCESS or r[1] != 200:
@@ -143,6 +143,26 @@ func _fetch(url: String, what: Dictionary, to: String) -> bool:
 	if f:
 		f.store_string(want)
 	return true
+
+
+## [result, HTTP status] once the download ends. One that gets nothing for 30 seconds has broken off: it used to
+## sit there for ever.
+static func finished(http: HTTPRequest) -> Array:
+	var r := []
+	var done := func(result: int, status: int, _headers: PackedStringArray, _body: PackedByteArray) -> void: r.append_array([result, status])
+	http.request_completed.connect(done, CONNECT_ONE_SHOT)
+	var got := -1
+	var since := Time.get_ticks_msec()
+	while r.is_empty():
+		await http.get_tree().process_frame
+		if http.get_downloaded_bytes() != got:
+			got = http.get_downloaded_bytes()
+			since = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - since > 30000 and r.is_empty():
+			http.request_completed.disconnect(done)
+			http.cancel_request()
+			return [HTTPRequest.RESULT_TIMEOUT, 0]
+	return r
 
 
 func _sha256(path: String) -> String:
